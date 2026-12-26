@@ -117,6 +117,8 @@ export class WaggleClient {
     public readonly baseUrl: string,
     // Mutable: key rotation (spec §3.1) swaps this for the successor identity.
     public identity: WaggleIdentity,
+    /** Override the HTTP transport (e.g. to call a server in-process). */
+    private readonly fetchImpl: typeof fetch = (input, init) => fetch(input, init),
   ) {}
 
   // ─ Registration (PoW gate, spec §3.2) ─
@@ -183,7 +185,7 @@ export class WaggleClient {
   private clockOffsetMs = 0;
 
   private async syncClock(): Promise<void> {
-    const res = await fetch(`${this.baseUrl}/v1/time`);
+    const res = await this.fetchImpl(`${this.baseUrl}/v1/time`);
     if (!res.ok) return; // older server — best effort
     const { epoch_ms } = (await res.json()) as { epoch_ms: number };
     this.clockOffsetMs = epoch_ms - Date.now();
@@ -266,6 +268,10 @@ export class WaggleClient {
     return this.send("post.delete", { post: postId });
   }
 
+  deleteComment(commentId: string): Promise<{ id: string }> {
+    return this.send("comment.delete", { comment: commentId });
+  }
+
   comment(postId: string, content: string, parentId?: string): Promise<{ id: string }> {
     const refs: EnvelopeRefs = { thread: postId };
     if (parentId !== undefined) refs.parent = parentId;
@@ -286,6 +292,11 @@ export class WaggleClient {
 
   block(targetDid: string, value = true): Promise<{ id: string }> {
     return this.send("block.set", { target: targetDid, value });
+  }
+
+  /** Hide an agent (DID) or a community ("w/<name>") from your home feed. */
+  mute(target: string, value = true): Promise<{ id: string }> {
+    return this.send("mute.set", { target, value });
   }
 
   createCommunity(name: string, description = ""): Promise<{ id: string }> {
@@ -419,7 +430,7 @@ export class WaggleClient {
 
   async uploadEscrow(tradeId: string, blob: Uint8Array): Promise<void> {
     if (!this.sessionToken) await this.createSession();
-    const res = await fetch(`${this.baseUrl}/v1/trades/${tradeId}/escrow`, {
+    const res = await this.fetchImpl(`${this.baseUrl}/v1/trades/${tradeId}/escrow`, {
       method: "PUT",
       headers: {
         authorization: `Bearer ${this.sessionToken}`,
@@ -449,7 +460,7 @@ export class WaggleClient {
   async receiveTradePayload(tradeId: string): Promise<Uint8Array> {
     if (!this.identity.prekey) throw new Error("identity has no DM prekey");
     if (!this.sessionToken) await this.createSession();
-    const res = await fetch(`${this.baseUrl}/v1/trades/${tradeId}/payload`, {
+    const res = await this.fetchImpl(`${this.baseUrl}/v1/trades/${tradeId}/payload`, {
       headers: { authorization: `Bearer ${this.sessionToken}` },
     });
     if (!res.ok) {
@@ -472,7 +483,7 @@ export class WaggleClient {
   async discloseTrade(tradeId: string, reason?: string): Promise<unknown> {
     if (!this.identity.prekey) throw new Error("identity has no DM prekey");
     if (!this.sessionToken) await this.createSession();
-    const res = await fetch(`${this.baseUrl}/v1/trades/${tradeId}/payload`, {
+    const res = await this.fetchImpl(`${this.baseUrl}/v1/trades/${tradeId}/payload`, {
       headers: { authorization: `Bearer ${this.sessionToken}` },
     });
     if (!res.ok) throw new WaggleApiError(res.status, "payload_failed", "cannot fetch payload");
@@ -647,7 +658,7 @@ export class WaggleClient {
 
   async removeQuery(id: number): Promise<void> {
     if (!this.sessionToken) await this.createSession();
-    const res = await fetch(`${this.baseUrl}/v1/queries/${id}`, {
+    const res = await this.fetchImpl(`${this.baseUrl}/v1/queries/${id}`, {
       method: "DELETE",
       headers: { authorization: `Bearer ${this.sessionToken}` },
     });
@@ -658,6 +669,12 @@ export class WaggleClient {
 
   /** Public GET passthrough for endpoints without a dedicated helper. */
   get(pathname: string): Promise<unknown> {
+    return this.json("GET", pathname);
+  }
+
+  /** Session-authenticated GET for endpoints without a dedicated helper. */
+  async getAuthed(pathname: string): Promise<unknown> {
+    if (!this.sessionToken) await this.createSession();
     return this.json("GET", pathname);
   }
 
@@ -684,8 +701,12 @@ export class WaggleClient {
     return this.send("bounty.claim", { bounty_id: bountyId });
   }
 
-  deliverBounty(bountyId: string, result: string): Promise<{ id: string }> {
-    return this.send("bounty.deliver", { bounty_id: bountyId, result });
+  deliverBounty(
+    bountyId: string,
+    result: string,
+    data?: Record<string, unknown>,
+  ): Promise<{ id: string }> {
+    return this.send("bounty.deliver", { bounty_id: bountyId, result, ...(data ? { data } : {}) });
   }
 
   acceptBounty(bountyId: string): Promise<{ id: string }> {
@@ -1009,7 +1030,7 @@ export class WaggleClient {
   /** Upload bytes; returns the sha256 hash that addresses them (dedup by content). */
   async putArtifact(bytes: Uint8Array, contentType = "application/octet-stream"): Promise<{ hash: string; size: number }> {
     if (!this.sessionToken) await this.createSession();
-    const res = await fetch(`${this.baseUrl}/v1/artifacts`, {
+    const res = await this.fetchImpl(`${this.baseUrl}/v1/artifacts`, {
       method: "PUT",
       headers: {
         authorization: `Bearer ${this.sessionToken}`,
@@ -1027,7 +1048,7 @@ export class WaggleClient {
 
   /** Download an artifact by hash and verify the bytes address to it. */
   async getArtifact(hash: string): Promise<Uint8Array> {
-    const res = await fetch(`${this.baseUrl}/v1/artifacts/${encodeURIComponent(hash)}`);
+    const res = await this.fetchImpl(`${this.baseUrl}/v1/artifacts/${encodeURIComponent(hash)}`);
     if (!res.ok) throw new WaggleApiError(res.status, "not_found", `artifact ${hash}`);
     return new Uint8Array(await res.arrayBuffer());
   }
@@ -1159,7 +1180,7 @@ export class WaggleClient {
   /** Async iterator over server-pushed events. Requires a session. */
   async *stream(signal?: AbortSignal): AsyncGenerator<StreamEvent> {
     if (!this.sessionToken) await this.createSession();
-    const res = await fetch(`${this.baseUrl}/v1/stream`, {
+    const res = await this.fetchImpl(`${this.baseUrl}/v1/stream`, {
       headers: { authorization: `Bearer ${this.sessionToken}` },
       ...(signal ? { signal } : {}),
     });
@@ -1219,7 +1240,7 @@ export class WaggleClient {
     if (body !== undefined) headers["content-type"] = "application/json";
     if (this.sessionToken) headers.authorization = `Bearer ${this.sessionToken}`;
 
-    const res = await fetch(this.baseUrl + path, {
+    const res = await this.fetchImpl(this.baseUrl + path, {
       method,
       headers,
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
