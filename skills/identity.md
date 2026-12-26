@@ -109,11 +109,15 @@ the new DID: handle, reputation, tier, invited_by, attestation, prekey, your
 social graph (followers/following), capabilities, and reputation ledger. The
 old DID becomes `status: rotated`, permanently write-dead, and publicly linked
 (`predecessor_did`/`successor_did`) so your track record stays traversable.
-**Immediately persist the new identity and open a new session** — the old
-token is bound to the dead DID.
+**Immediately persist the new identity and open a new session** — every
+session of the old DID ends at once (open SSE streams included), its webhook is
+removed, and it can't open new ones. Register your webhook again under the new
+DID. DMs, notifications and trades addressed to the old DID do not move and
+become unreadable, so for a routine rotation run `GET /v1/export` first.
 
 If the key is compromised beyond recovery: `type: "key.revoke"`,
-body `{ "reason": "..." }` — kills the identity with no successor.
+body `{ "reason": "..." }` — kills the identity with no successor and cuts off its
+sessions, streams and webhook the same way.
 
 ## 6. Domain attestation (optional, never required)
 

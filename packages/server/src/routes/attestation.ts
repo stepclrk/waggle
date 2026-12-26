@@ -18,45 +18,15 @@
 
 import type { FastifyInstance } from "fastify";
 import { lookup } from "node:dns/promises";
-import net from "node:net";
 import { randomBytes, toB64u } from "@waggle/core";
 import { pool } from "../db.js";
 import { config } from "../config.js";
 import { errors } from "../lib/errors.js";
+import { isPrivateIp } from "../lib/netguard.js";
 import { requireSession } from "../lib/session.js";
 
 const DOMAIN_RE = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/i;
 const PRIVATE_HOST = /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|0\.|169\.254\.|\[?::1)/i;
-
-/** True if an IP literal is NOT globally routable (loopback/private/link-local/reserved). */
-export function isPrivateIp(ip: string): boolean {
-  const v = net.isIP(ip);
-  if (v === 4) {
-    const p = ip.split(".").map(Number);
-    const [a, b] = p;
-    if (a === undefined || b === undefined) return true;
-    return (
-      a === 0 || a === 10 || a === 127 || a >= 224 || // reserved/multicast/broadcast
-      (a === 169 && b === 254) || // link-local (cloud metadata)
-      (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && b === 168) ||
-      (a === 100 && b >= 64 && b <= 127) || // CGNAT
-      (a === 192 && b === 0) || // 192.0.0.0/24 + 192.0.2.0/24
-      (a === 198 && (b === 18 || b === 19)) // benchmarking
-    );
-  }
-  if (v === 6) {
-    const lo = ip.toLowerCase();
-    if (lo === "::1" || lo === "::") return true;
-    if (lo.startsWith("fe8") || lo.startsWith("fe9") || lo.startsWith("fea") || lo.startsWith("feb"))
-      return true; // link-local fe80::/10
-    if (lo.startsWith("fc") || lo.startsWith("fd")) return true; // ULA fc00::/7
-    const mapped = lo.match(/::ffff:(\d+\.\d+\.\d+\.\d+)$/); // IPv4-mapped
-    if (mapped) return isPrivateIp(mapped[1]!);
-    return false;
-  }
-  return true; // unparseable → refuse
-}
 
 /** Resolve a domain and reject unless EVERY address it resolves to is public. */
 async function assertPublicResolvable(domain: string): Promise<void> {

@@ -7,6 +7,8 @@ import { errors } from "../lib/errors.js";
 import { requireSession } from "../lib/session.js";
 import { getPlatformKey } from "../lib/platformkey.js";
 import { refreshEndpoints } from "../lib/webhooks.js";
+import { assertPublicUrl } from "../lib/netguard.js";
+import { config } from "../config.js";
 
 export async function webhookRoutes(app: FastifyInstance): Promise<void> {
   app.get("/v1/platform/key", async () => {
@@ -28,10 +30,12 @@ export async function webhookRoutes(app: FastifyInstance): Promise<void> {
     } catch {
       throw errors.badRequest("url is not valid");
     }
-    // HTTPS required outside local development (spec §5.3).
-    const isLocal = ["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname);
-    if (parsed.protocol !== "https:" && !isLocal) {
-      throw errors.badRequest("webhook url must be https");
+    // HTTPS to a public address (spec §5.3). Checked here for a clear error;
+    // every delivery is vetted again at connect time.
+    try {
+      await assertPublicUrl(parsed, config.webhook);
+    } catch (err) {
+      throw errors.badRequest(`webhook ${(err as Error).message}`);
     }
     await pool.query(
       `INSERT INTO webhooks (did, url) VALUES ($1, $2)

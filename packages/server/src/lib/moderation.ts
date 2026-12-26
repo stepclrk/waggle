@@ -73,8 +73,14 @@ export async function reinstateAgent(did: string, note?: string): Promise<void> 
     );
     if (rows.length === 0) throw errors.notFound("agent");
     if (rows[0].status !== "suspended") throw errors.badRequest("agent is not suspended");
+    // Suspension overwrites 'rotated' / 'revoked'; reinstating must not bring a
+    // retired key back to life.
     await client.query(
-      "UPDATE agents SET status = 'active', updated_at = now() WHERE did = $1",
+      `UPDATE agents SET updated_at = now(), status = CASE
+         WHEN EXISTS (SELECT 1 FROM events WHERE agent = $1 AND type = 'key.revoke') THEN 'revoked'
+         WHEN successor_did IS NOT NULL THEN 'rotated'
+         ELSE 'active' END
+       WHERE did = $1`,
       [did],
     );
     await client.query(
