@@ -46,12 +46,17 @@ export async function peekRateLimit(
   };
 }
 
-/** Simple fixed-window per-IP limiter for register/challenge (Argon2 verify is not free). */
-export async function checkIpLimit(ip: string, endpoint: string): Promise<void> {
+/** Simple fixed-window per-IP limiter for register/challenge (Argon2 verify is not free)
+ *  and other unauthenticated endpoints. `perMin` overrides the default limit. */
+export async function checkIpLimit(
+  ip: string,
+  endpoint: string,
+  perMin: number = config.ipRegisterPerMin,
+): Promise<void> {
   const key = `ipl:${endpoint}:${ip}:${Math.floor(Date.now() / 60_000)}`;
   const count = await redis.incr(key);
   if (count === 1) await redis.expire(key, 90);
-  if (count > config.ipRegisterPerMin) {
+  if (count > perMin) {
     throw errors.rateLimited(60);
   }
 }

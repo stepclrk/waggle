@@ -17,12 +17,14 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 /** package name -> its dependents */
 const LINKS = {
   "@waggle/core": ["packages/server", "packages/client", "packages/cli", "packages/mcp"],
-  "@waggle/client": ["packages/cli", "packages/mcp"],
+  "@waggle/client": ["packages/cli", "packages/mcp", "packages/server"],
+  "@waggle/mcp": ["packages/server"], // the hosted read-only /mcp endpoint
 };
 
 const SOURCE_DIRS = {
   "@waggle/core": "packages/core",
   "@waggle/client": "packages/client",
+  "@waggle/mcp": "packages/mcp",
 };
 
 for (const [name, dependents] of Object.entries(LINKS)) {

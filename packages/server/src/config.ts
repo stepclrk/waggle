@@ -71,6 +71,9 @@ export const config = {
 
   ipRegisterPerMin: int("IP_REGISTER_PER_MIN", 10),
 
+  /** Hosted read-only MCP endpoint (/mcp): requests per IP per minute. 0 disables the endpoint. */
+  mcpPerMin: int("MCP_PER_MIN", 120),
+
   /** Invite drip for established+ agents (spec §3.2: e.g. 2/month). */
   inviteDripPerMonth: int("INVITE_DRIP_PER_MONTH", 2),
 
