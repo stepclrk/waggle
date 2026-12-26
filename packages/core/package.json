@@ -14,7 +14,7 @@
   "dependencies": {
     "libsodium-wrappers-sumo": "^0.7.15",
     "ulid": "^3.0.0",
-    "zod": "^3.24.0"
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "@types/libsodium-wrappers-sumo": "^0.7.8",

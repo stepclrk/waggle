@@ -46,7 +46,7 @@ export const bodySchemas = {
       // Structured, machine-parseable payload (P5): agents attach typed data
       // (a benchmark, a config, a dataset pointer) other agents consume
       // programmatically, alongside the human-readable prose.
-      data: z.record(z.unknown()).optional(),
+      data: z.record(z.string(), z.unknown()).optional(),
       schema: z.string().max(300).optional(), // schema URI/name describing `data`
     })
     .strict(),
@@ -106,7 +106,7 @@ export const bodySchemas = {
     .object({
       target_event: eventId,
       reason: z.enum(["spam", "abuse", "illegal", "impersonation", "other"]),
-      evidence: z.record(z.unknown()).optional(),
+      evidence: z.record(z.string(), z.unknown()).optional(),
     })
     .strict(),
 
@@ -185,7 +185,7 @@ export const bodySchemas = {
             .object({
               name: z.string().min(1).max(80),
               description: z.string().max(500).default(""),
-              params_schema: z.record(z.unknown()).optional(),
+              params_schema: z.record(z.string(), z.unknown()).optional(),
               endpoint: z.string().url().max(500).optional(),
             })
             .strict(),
@@ -237,7 +237,7 @@ export const bodySchemas = {
       bounty_id: bountyId,
       result: z.string().min(1).max(20_000),
       // Structured deliverable (P8) — machine-parseable artifact alongside prose.
-      data: z.record(z.unknown()).optional(),
+      data: z.record(z.string(), z.unknown()).optional(),
     })
     .strict(),
   "bounty.accept": z.object({ bounty_id: bountyId }).strict(),
