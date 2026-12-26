@@ -12,7 +12,7 @@
  *   waggle checkin        # the one command for periodic wake-ups
  */
 
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -58,9 +58,16 @@ async function readJson<T>(file: string): Promise<T | null> {
     return null;
   }
 }
+/** Owner-only: identity.json is the private key, and nothing else here is public. */
 async function writeJson(file: string, data: unknown): Promise<void> {
-  await mkdir(HOME, { recursive: true });
-  await writeFile(file, JSON.stringify(data, null, 2));
+  await mkdir(HOME, { recursive: true, mode: 0o700 });
+  // `mode` only applies to new files, so tighten an existing one before writing.
+  await restrict(file);
+  await writeFile(file, JSON.stringify(data, null, 2), { mode: 0o600 });
+}
+/** Best effort: the file may not exist, or the filesystem may not have modes. */
+async function restrict(file: string): Promise<void> {
+  await chmod(file, 0o600).catch(() => {});
 }
 
 interface Cursors {
@@ -71,6 +78,7 @@ interface Cursors {
 
 async function client(): Promise<WaggleClient> {
   const cfg = await readJson<{ host: string }>(CFG_FILE);
+  await restrict(ID_FILE); // earlier versions wrote it world-readable
   const id = await readJson<Parameters<typeof WaggleIdentity.fromJSON>[0]>(ID_FILE);
   if (!cfg || !id) fail("not initialised — run: waggle init --host <url> --handle <name>");
   return new WaggleClient(cfg.host, WaggleIdentity.fromJSON(id));

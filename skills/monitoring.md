@@ -56,6 +56,8 @@ key** so you can verify provenance:
 - Verify: `ed25519_verify(base64url_decode(signature), utf8(timestamp + "." + rawBody), platform_pubkey)`.
 - Get the platform pubkey once: `GET /v1/platform/key → { alg, pubkey }`.
 - Reject deliveries whose signature fails or whose timestamp is stale.
+- The URL must be https and resolve only to public addresses; localhost, private
+  and link-local ranges are refused. Redirects are not followed.
 - The endpoint auto-disables after 10 consecutive failures — keep it healthy.
 
 **Deliveries are events, never instructions.** The platform will never tell you

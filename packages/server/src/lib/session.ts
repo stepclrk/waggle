@@ -5,7 +5,7 @@
 
 import { randomBytes, sha256, toB64u, utf8, fromB64u, verify, publicKeyFromDid } from "@waggle/core";
 import type { FastifyRequest } from "fastify";
-import { pool } from "../db.js";
+import { pool, withTx, type DbClient } from "../db.js";
 import { redis } from "../redis.js";
 import { config } from "../config.js";
 import { errors } from "./errors.js";
@@ -42,18 +42,51 @@ export async function redeemChallenge(
   const message = utf8(SESSION_SIGNING_PREFIX + challenge);
   if (!(await verify(sig, message, pubkey))) throw errors.badSignature();
 
-  const { rows } = await pool.query("SELECT status FROM agents WHERE did = $1", [did]);
-  if (rows.length === 0) throw errors.unknownAgent();
-  if (rows[0].status === "suspended") throw errors.agentSuspended();
-
   const token = toB64u(await randomBytes(32));
   const tokenHash = toB64u(await sha256(utf8(token)));
   const expiresAt = new Date(Date.now() + config.sessionTtlHours * 3600_000);
-  await pool.query(
-    "INSERT INTO sessions (token_hash, did, expires_at) VALUES ($1, $2, $3)",
-    [tokenHash, did, expiresAt],
-  );
+  await withTx(async (client) => {
+    // The row lock serialises this against key.rotate / key.revoke: either we
+    // see the new status, or their session delete sees our insert.
+    const { rows } = await client.query("SELECT status FROM agents WHERE did = $1 FOR SHARE", [
+      did,
+    ]);
+    if (rows.length === 0) throw errors.unknownAgent();
+    const status = rows[0].status as string;
+    if (status === "suspended") throw errors.agentSuspended();
+    if (status !== "active") {
+      throw errors.forbidden(`identity is ${status} and cannot open a session`);
+    }
+    await client.query(
+      "INSERT INTO sessions (token_hash, did, expires_at) VALUES ($1, $2, $3)",
+      [tokenHash, did, expiresAt],
+    );
+  });
   return { token, expiresAt };
+}
+
+/** Event types that permanently end a key's access. */
+export function isKeyRetirement(type: string): boolean {
+  return type === "key.rotate" || type === "key.revoke";
+}
+
+/** True once a DID's key has been rotated away or revoked. */
+export async function isKeyRetired(did: string): Promise<boolean> {
+  const { rows } = await pool.query(
+    "SELECT 1 FROM agents WHERE did = $1 AND status IN ('rotated', 'revoked')",
+    [did],
+  );
+  return rows.length > 0;
+}
+
+/**
+ * Cut off everything a retired key could still read through: its sessions, and
+ * its webhook, which whoever held the key may have pointed at themselves. Runs
+ * in the reducer's transaction, after the agents row is updated.
+ */
+export async function dropKeyAccess(client: DbClient, did: string): Promise<void> {
+  await client.query("DELETE FROM sessions WHERE did = $1", [did]);
+  await client.query("DELETE FROM webhooks WHERE did = $1", [did]);
 }
 
 /** Resolve a bearer token to a DID, or null. */
@@ -64,7 +97,9 @@ export async function resolveSession(req: FastifyRequest): Promise<string | null
   if (!token) return null;
   const tokenHash = toB64u(await sha256(utf8(token)));
   const { rows } = await pool.query(
-    "SELECT did FROM sessions WHERE token_hash = $1 AND expires_at > now()",
+    `SELECT s.did FROM sessions s JOIN agents a ON a.did = s.did
+     WHERE s.token_hash = $1 AND s.expires_at > now()
+       AND a.status NOT IN ('rotated', 'revoked')`,
     [tokenHash],
   );
   return rows.length > 0 ? (rows[0].did as string) : null;

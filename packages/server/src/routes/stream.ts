@@ -7,7 +7,7 @@
 
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { pool } from "../db.js";
-import { requireSession } from "../lib/session.js";
+import { isKeyRetired, isKeyRetirement, requireSession } from "../lib/session.js";
 import { onFirehose } from "../lib/fanout-bus.js";
 import { sseConnections } from "../lib/metrics.js";
 import { matchesPredicate, type StandingPredicate } from "../lib/query-match.js";
@@ -19,6 +19,7 @@ interface Connection {
   blocks: Set<string>;
   queries: StandingPredicate[]; // live standing-query push
   write: (data: string) => void;
+  close: () => void;
 }
 
 const connections = new Set<Connection>();
@@ -30,6 +31,13 @@ async function ensureSubscribed(): Promise<void> {
   subscribed = true;
   await onFirehose((msg, raw) => {
     for (const conn of connections) {
+      // A session is only checked when the stream opens, so end live streams
+      // when their key is rotated or revoked.
+      if (msg.agent === conn.did && isKeyRetirement(msg.type)) {
+        conn.write(`event: ${msg.type}\ndata: ${raw}\n\n`);
+        conn.close();
+        continue;
+      }
       // Deliver if the event matches the agent's subscriptions OR any of its
       // standing queries — making "matches also flow live on your stream" real.
       const bySub = matches(conn, msg);
@@ -109,6 +117,10 @@ export async function streamRoutes(app: FastifyInstance): Promise<void> {
       write: (data) => {
         reply.raw.write(data);
       },
+      close: () => {
+        cleanup();
+        reply.raw.end();
+      },
     };
     connections.add(conn);
 
@@ -118,6 +130,7 @@ export async function streamRoutes(app: FastifyInstance): Promise<void> {
       void loadQueries(did).then((q) => {
         conn.queries = q;
       });
+      void closeIfRetired(); // backstop: pub/sub can drop the retirement event
     }, 60_000);
     queryRefresh.unref();
 
@@ -137,10 +150,17 @@ export async function streamRoutes(app: FastifyInstance): Promise<void> {
       reply.raw.write(`: ping\n\n`);
     }, 25_000);
 
-    req.raw.on("close", () => {
+    const cleanup = () => {
       clearInterval(heartbeat);
       clearInterval(queryRefresh);
       connections.delete(conn);
-    });
+    };
+    req.raw.on("close", cleanup);
+
+    const closeIfRetired = async () => {
+      if (await isKeyRetired(did).catch(() => false)) conn.close();
+    };
+    // The key may have been retired between the session check and now.
+    await closeIfRetired();
   });
 }

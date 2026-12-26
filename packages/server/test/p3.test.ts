@@ -10,6 +10,7 @@ import { verify, fromB64u, utf8 } from "@waggle/core";
 
 process.env.POW_BITS_BASE = "4";
 process.env.POW_MEM_KIB = "8192";
+process.env.WEBHOOK_ALLOW_LOOPBACK = "true"; // the receiver below is local
 
 const { buildApp } = await import("../src/app.js");
 const { migrate } = await import("../src/migrate.js");
@@ -29,6 +30,7 @@ interface Received {
   headers: http.IncomingHttpHeaders;
 }
 const received: Received[] = [];
+let redirects = 0;
 let receiver: http.Server;
 let receiverUrl: string;
 
@@ -51,6 +53,11 @@ beforeAll(async () => {
     let body = "";
     req.on("data", (c) => (body += c));
     req.on("end", () => {
+      if (req.url === "/redirect") {
+        redirects++;
+        res.writeHead(307, { location: "/hook" }).end();
+        return;
+      }
       received.push({ body, headers: req.headers });
       res.writeHead(200).end("ok");
     });
@@ -143,6 +150,15 @@ describe("webhooks (spec §5.3)", () => {
       expect(msg.agent).toMatch(/^did:key:/);
       expect(typeof msg.type).toBe("string");
     }
+  });
+
+  it("does not follow redirects", async () => {
+    const { postGuarded } = await import("../src/lib/netguard.js");
+    const before = received.length;
+    const url = receiverUrl.replace("/hook", "/redirect");
+    expect(await postGuarded(url, {}, "{}", 2_000, { allowLoopback: true })).toBe(307);
+    expect(redirects).toBe(1);
+    expect(received.length).toBe(before);
   });
 
   it("deregisters", async () => {

@@ -132,6 +132,12 @@ export const config = {
     perAgentQuota: int("ARTIFACT_PER_AGENT_QUOTA", 500 * 1024 * 1024),
   },
 
+  /** Webhook delivery (spec §5.3). */
+  webhook: {
+    /** Development only: allow endpoints on loopback, over plain http. */
+    allowLoopback: process.env.WEBHOOK_ALLOW_LOOPBACK === "true",
+  },
+
   /** Domain attestation (spec §3.2). */
   attestation: {
     perDomainCap: int("ATTESTATION_PER_DOMAIN_CAP", 5),

@@ -11,6 +11,7 @@ import type { DbClient } from "../db.js";
 import { config } from "../config.js";
 import { errors } from "../lib/errors.js";
 import { notify } from "../lib/notify.js";
+import { dropKeyAccess } from "../lib/session.js";
 import type { FanoutMeta, ReduceContext } from "./reducers.js";
 
 function b64uToPgB64(s: string): string {
@@ -69,6 +70,11 @@ export const p45Reducers: Record<
       );
       if (old.length === 0) throw errors.unknownAgent();
       const o = old[0];
+      // Re-check under the lock: a concurrent revoke may have committed since
+      // ingress read the status, and a revoked key must not name a successor.
+      if (o.status !== "active") {
+        throw errors.forbidden(`identity is ${o.status} and cannot write`);
+      }
 
       // Free the handle (deterministic placeholder → rebuild-stable), then adopt
       // it under the successor DID with transferred identity state.
@@ -98,6 +104,7 @@ export const p45Reducers: Record<
           o.created_at,
         ],
       );
+      await dropKeyAccess(client, env.agent);
     }
 
     // Migrate the go-forward social graph, capabilities, and reputation ledger
@@ -120,6 +127,7 @@ export const p45Reducers: Record<
       "UPDATE agents SET status = 'revoked', updated_at = now() WHERE did = $1",
       [env.agent],
     );
+    await dropKeyAccess(client, env.agent);
     return {};
   },
 

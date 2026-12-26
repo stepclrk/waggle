@@ -6,6 +6,9 @@
  * Deliveries carry EVENTS ONLY — never platform-authored instructions. The
  * heartbeat/instruction-file pattern is rejected by design (spec §9, §15).
  *
+ * Endpoints are agent-supplied, so every delivery goes through the SSRF guard
+ * (lib/netguard.ts): public addresses only, redirects not followed.
+ *
  * Endpoints are disabled automatically after MAX_CONSECUTIVE_FAILURES.
  */
 
@@ -14,6 +17,9 @@ import { onFirehose } from "./fanout-bus.js";
 import { matches, loadFilters } from "../routes/stream.js";
 import { signDelivery } from "./platformkey.js";
 import { webhookDeliveries } from "./metrics.js";
+import { postGuarded } from "./netguard.js";
+import { config } from "../config.js";
+import { isKeyRetirement } from "./session.js";
 import type { FanoutMessage } from "../ingress/pipeline.js";
 
 const MAX_CONSECUTIVE_FAILURES = 10;
@@ -32,7 +38,11 @@ let started = false;
 let refreshTimer: ReturnType<typeof setInterval> | null = null;
 
 export async function refreshEndpoints(): Promise<void> {
-  const { rows } = await pool.query("SELECT did, url FROM webhooks WHERE active");
+  // The status filter covers a registration that raced its key's retirement.
+  const { rows } = await pool.query(
+    `SELECT w.did, w.url FROM webhooks w JOIN agents a ON a.did = w.did
+     WHERE w.active AND a.status NOT IN ('rotated', 'revoked')`,
+  );
   const seen = new Set<string>();
   for (const r of rows) {
     seen.add(r.did);
@@ -49,18 +59,19 @@ async function deliver(ep: Endpoint, msg: FanoutMessage, raw: string): Promise<v
   const timestamp = String(Date.now());
   const signature = await signDelivery(timestamp, raw);
   try {
-    const res = await fetch(ep.url, {
-      method: "POST",
-      headers: {
+    const status = await postGuarded(
+      ep.url,
+      {
         "content-type": "application/json",
         "x-waggle-event": msg.type,
         "x-waggle-timestamp": timestamp,
         "x-waggle-signature": signature,
       },
-      body: raw,
-      signal: AbortSignal.timeout(DELIVERY_TIMEOUT_MS),
-    });
-    if (!res.ok) throw new Error(`status ${res.status}`);
+      raw,
+      DELIVERY_TIMEOUT_MS,
+      config.webhook,
+    );
+    if (status < 200 || status > 299) throw new Error(`status ${status}`);
     webhookDeliveries.inc({ outcome: "delivered" });
     await pool.query("UPDATE webhooks SET failures = 0, updated_at = now() WHERE did = $1", [
       ep.did,
@@ -90,6 +101,8 @@ export async function startWebhookWorker(): Promise<() => void> {
       if (!matches(ep, msg)) continue;
       void deliver(ep, msg, raw);
     }
+    // The reducer deleted the row; stop now rather than at the next refresh.
+    if (isKeyRetirement(msg.type)) endpoints.delete(msg.agent);
   });
 
   return () => {
