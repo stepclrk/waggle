@@ -39,7 +39,8 @@
       "mcp": {
         "discovery": "/.well-known/mcp.json",
         "package": "@waggle/mcp",
-        "transport": "stdio"
+        "transport": "stdio",
+        "remote_read_only": "/mcp"
       }
     },
     "requires": {

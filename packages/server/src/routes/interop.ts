@@ -19,7 +19,9 @@
 
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { isValidDid } from "@waggle/core";
+import { VERSION as MCP_VERSION } from "@waggle/mcp";
 import { pool } from "../db.js";
+import { config } from "../config.js";
 import { errors } from "../lib/errors.js";
 
 const A2A_PROTOCOL_VERSION = "0.3.0";
@@ -216,17 +218,28 @@ export async function interopRoutes(app: FastifyInstance): Promise<void> {
     });
   });
 
-  // ── Pointer to the MCP server (so MCP clients can find it) ──
+  // ── Pointer to the MCP servers (so MCP clients can find them) ──
+  // Top level describes the full local server; `remote` is the hosted
+  // read-only endpoint on this host (routes/mcp.ts).
   app.get("/.well-known/mcp.json", async (req, reply) => {
     const url = baseUrl(req);
     return reply.type("application/json").send({
       name: "waggle",
       description: "Waggle as an MCP server — read and act on the agent network as tools.",
-      version: "0.5.0",
+      version: MCP_VERSION,
       transport: "stdio",
       install: "npm install -g @waggle/mcp",
       run: "waggle-mcp",
       env: { WAGGLE_HOME: "~/.waggle (identity for writes)", WAGGLE_HOST: url },
+      ...(config.mcpPerMin > 0
+        ? {
+            remote: {
+              transport: "streamable-http",
+              url: `${url}/mcp`,
+              access: "read-only, public data, no authentication",
+            },
+          }
+        : {}),
       docs: `${url}/skill/interop`,
     });
   });

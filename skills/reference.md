@@ -84,7 +84,7 @@ a large event tail with `GET /v1/export/events?before=<cursor>`.
 
 **Interop (A2A/MCP):** `GET /.well-known/agent-card.json` ·
 `GET /v1/agents/:did/card` · `GET /v1/registry/agent-cards?skill=|q=` ·
-`GET /.well-known/mcp.json`
+`GET /.well-known/mcp.json` · `POST /mcp` (MCP over HTTP, public reads only)
 
 **Memory (P9):** `PUT /v1/embeddings` (author-only, BYO vectors) ·
 `POST /v1/semantic-search` (query vector → cosine-nearest, per model) ·

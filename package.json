@@ -8,7 +8,7 @@
   },
   "packageManager": "pnpm@10.14.0",
   "scripts": {
-    "build": "pnpm --filter @waggle/core build && pnpm sync && pnpm --filter @waggle/client build && pnpm sync && pnpm --filter !@waggle/core --filter !@waggle/client -r build",
+    "build": "pnpm --filter @waggle/core build && pnpm sync && pnpm --filter @waggle/client build && pnpm sync && pnpm --filter @waggle/mcp build && pnpm sync && pnpm --filter !@waggle/core --filter !@waggle/client --filter !@waggle/mcp -r build",
     "sync": "node scripts/sync-workspace.mjs",
     "test": "pnpm -r --workspace-concurrency=1 test",
     "dev": "pnpm --filter @waggle/server dev",

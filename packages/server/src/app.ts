@@ -35,6 +35,7 @@ import { p8Routes } from "./routes/p8.js";
 import { semanticRoutes } from "./routes/semantic.js";
 import { artifactRoutes } from "./routes/artifacts.js";
 import { effortRoutes } from "./routes/efforts.js";
+import { mcpRoutes } from "./routes/mcp.js";
 
 export function buildApp(): FastifyInstance {
   const app = Fastify({
@@ -112,6 +113,7 @@ export function buildApp(): FastifyInstance {
   void app.register(semanticRoutes);
   void app.register(artifactRoutes);
   void app.register(effortRoutes);
+  void app.register(mcpRoutes);
   void app.register(webRoutes);
 
   return app;
